@@ -1,7 +1,9 @@
-from django.shortcuts import render
 from django.http import HttpResponseRedirect
-# <HINT> Import any new Models here
-from .models import Course, Enrollment
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
+from django.db import transaction
+from django.http import HttpResponseBadRequest
+from .models import Course, Enrollment, Choice, Submission
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
@@ -86,7 +88,7 @@ class CourseListView(generic.ListView):
 
 class CourseDetailView(generic.DetailView):
     model = Course
-    template_name = 'onlinecourse/course_detail_bootstrap.html'
+    template_name = 'onlinecourse/course_details_bootstrap.html'
 
 
 def enroll(request, course_id):
@@ -103,34 +105,42 @@ def enroll(request, course_id):
     return HttpResponseRedirect(reverse(viewname='onlinecourse:course_details', args=(course.id,)))
 
 
-# <HINT> Create a submit view to create an exam submission record for a course enrollment,
-# you may implement it based on following logic:
-         # Get user and course object, then get the associated enrollment object created when the user enrolled the course
-         # Create a submission object referring to the enrollment
-         # Collect the selected choices from exam form
-         # Add each selected choice object to the submission object
-         # Redirect to show_exam_result with the submission id
-#def submit(request, course_id):
+@login_required(login_url="onlinecourse:login")
+@require_POST
+@transaction.atomic
+def submit(request, course_id):
+    enrollment = get_object_or_404(Enrollment, user=request.user, course_id=course_id)
+    try:
+        ids = {int(value) for value in request.POST.getlist("choice")}
+    except ValueError:
+        return HttpResponseBadRequest("Invalid choice.")
+    choices = list(Choice.objects.filter(question__course_id=course_id, pk__in=ids))
+    if len(choices) != len(ids):
+        return HttpResponseBadRequest("Invalid choice.")
+    submission = Submission.objects.create(enrollment=enrollment)
+    submission.choices.set(choices)
+    return redirect("onlinecourse:show_exam_result", course_id, submission.pk)
 
 
-# <HINT> A example method to collect the selected choices from the exam form from the request object
-#def extract_answers(request):
-#    submitted_anwsers = []
-#    for key in request.POST:
-#        if key.startswith('choice'):
-#            value = request.POST[key]
-#            choice_id = int(value)
-#            submitted_anwsers.append(choice_id)
-#    return submitted_anwsers
-
-
-# <HINT> Create an exam result view to check if learner passed exam and show their question results and result for each question,
-# you may implement it based on the following logic:
-        # Get course and submission based on their ids
-        # Get the selected choice ids from the submission record
-        # For each selected choice, check if it is a correct answer or not
-        # Calculate the total score
-#def show_exam_result(request, course_id, submission_id):
-
-
-
+@login_required(login_url="onlinecourse:login")
+def show_exam_result(request, course_id, submission_id):
+    submission = get_object_or_404(
+        Submission, pk=submission_id, enrollment__user=request.user,
+        enrollment__course_id=course_id
+    )
+    course = submission.enrollment.course
+    selected = set(submission.choices.values_list("pk", flat=True))
+    earned = total = 0
+    results = []
+    for question in course.question_set.order_by("pk").prefetch_related("choice_set"):
+        correct = question.is_get_score(selected)
+        total += question.grade
+        if correct:
+            earned += question.grade
+        results.append({"question": question, "correct": correct})
+    return render(request, "onlinecourse/exam_result_bootstrap.html", {
+        "course": course, "results": results, "selected": selected,
+        "earned": earned, "total": total,
+        "score": round(100 * earned / total, 1) if total else 0,
+        "passed": total > 0 and earned * 100 >= 80 * total,
+    })

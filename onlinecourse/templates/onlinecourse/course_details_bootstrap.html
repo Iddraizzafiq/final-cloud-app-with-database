@@ -1,0 +1,32 @@
+{% extends "onlinecourse/exam_base.html" %}
+{% block content %}
+<h1 class="mb-2">{{ course.name }}</h1>
+<p>{{ course.description }}</p>
+<h2>Lessons</h2>
+{% for lesson in course.lesson_set.all %}
+<article class="card mb-3">
+    <h3 class="card-title">{{ lesson.order }}. {{ lesson.title }}</h3>
+    <div class="card-text">{{ lesson.content|linebreaks }}</div>
+</article>
+{% empty %}<p>No lessons yet.</p>{% endfor %}
+{% if user.is_authenticated %}
+{% if user in course.users.all %}
+<h2 id="exam">Mock exam</h2>
+<p>Select all correct answers. A score of 80% or higher passes.</p>
+<form method="post" action="{% url 'onlinecourse:submit' course.id %}">
+    {% csrf_token %}
+    {% for question in course.question_set.all %}
+    <section class="card">
+        <h3>{{ forloop.counter }}. {{ question.text }}</h3>
+        {% for choice in question.choice_set.all %}
+        <label><input class="form-check-input" type="checkbox" name="choice" value="{{ choice.id }}"> {{ choice.text }}</label>
+        {% endfor %}
+    </section>
+    {% empty %}<p>No exam available.</p>{% endfor %}
+    {% if course.question_set.exists %}<button class="btn btn-primary" type="submit">Submit exam</button>{% endif %}
+</form>
+{% else %}
+<form method="post" action="{% url 'onlinecourse:enroll' course.pk %}">{% csrf_token %}<button class="btn btn-primary">Enroll</button></form>
+{% endif %}
+{% else %}<a class="btn btn-primary" href="{% url 'onlinecourse:login' %}">Sign in to enroll</a>{% endif %}
+{% endblock %}
